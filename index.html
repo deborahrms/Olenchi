@@ -221,20 +221,12 @@
            na frente do fundo da página.
            ============================================================ */
         #morango-canvas {
-            position: fixed;
-            inset: 0;
+            position: absolute;
+            top: 0;
+            left: 0;
             width: 100%;
-            height: 100%;
             pointer-events: none;
             z-index: 0;
-        }
-        .morango-canvas-local {
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            pointer-events: none;
-            z-index: -1;
         }
 
     </style>
@@ -273,7 +265,6 @@
 
     <!-- SERVIÇOS -->
     <section data-morango-zone="dark" class="relative z-10 py-24 bg-tertiary text-white rounded-t-[50px] md:rounded-t-[80px] shadow-[0_-20px_50px_rgba(0,0,0,0.2)] overflow-hidden">
-        <canvas class="morango-canvas-local" data-morango-local="dark"></canvas>
 
 
         <!-- REELS ESTRATÉGICOS -->
@@ -340,7 +331,7 @@
                 </div>
                 <div class="reel-card snap-center shrink-0 w-[80vw] md:w-[320px] aspect-[9/16] bg-neutral-900 rounded-[40px] overflow-hidden border border-white/10 shadow-2xl relative group" data-video="./vittanortegummyhair.mp4" data-label="Vitta Norte">
                     <video autoplay muted loop playsinline class="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-all duration-700 group-hover:scale-110">
-                        <source src="./vittanorte_gummyhair.mp4" type="video/mp4">
+                        <source src="./vittanortegummyhair.mp4" type="video/mp4">
                     </video>
                     <div class="reel-play-hint">
                         <span><svg width="26" height="26" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>
@@ -436,8 +427,7 @@
     </section>
 
     <!-- FOOTER -->
-    <section data-morango-zone="dark" class="relative z-10 px-6 py-24 flex flex-col items-center text-center bg-tertiary rounded-tl-[80px] md:rounded-tl-[160px] rounded-tr-[20px] text-white overflow-hidden shadow-[0_-20px_60px_rgba(0,0,0,0.25)]">
-        <canvas class="morango-canvas-local" data-morango-local="dark"></canvas>
+    <section data-morango-zone="dark" class="relative z-10 px-6 py-24 flex flex-col items-center text-center bg-tertiary rounded-t-[60px] md:rounded-t-[100px] text-white overflow-hidden shadow-[0_-20px_60px_rgba(0,0,0,0.25)]">
 
 
         <div class="reveal flex flex-col items-center">
@@ -604,48 +594,95 @@
         // ============================================================
         (function initMorangoField() {
             // Usa a mesma logo embutida (constante única no topo do script).
-            // Não depende do <img> do DOM, que só recebe src após o load.
             const ICON_SRC = (typeof LOGO_MORANGO !== 'undefined') ? LOGO_MORANGO : '';
             const COLOR_LIGHT = '#EC0934'; // Vermelho Morango — sobre fundo claro
             const COLOR_DARK  = '#F9F7F2'; // Creme Suave — sobre fundo escuro
 
             const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
             function rand(min, max) { return min + Math.random() * (max - min); }
 
-            // ---- zonas de texto: onde há títulos/parágrafos, os morangos
-            //      ficam mais discretos (opacidade reduzida com transição
-            //      suave), pra nunca atrapalhar a leitura dos caracteres. ----
-            let textZones = [];
-            function computeTextZones() {
-                textZones = [];
-                document.querySelectorAll('h1, h2, h3, h4, h5, p, li').forEach(function(el) {
-                    const rect = el.getBoundingClientRect();
-                    if (rect.width < 4 || rect.height < 4) return;
-                    textZones.push({
-                        left: rect.left + window.scrollX,
-                        right: rect.right + window.scrollX,
-                        top: rect.top + window.scrollY,
-                        bottom: rect.bottom + window.scrollY
-                    });
-                });
+            const canvas = document.getElementById('morango-canvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+
+            // ========================================================
+            //  ARQUITETURA: um único canvas do tamanho da PÁGINA INTEIRA,
+            //  posicionado de forma absoluta (rola junto com o conteúdo).
+            //  Morangos e texto vivem no MESMO sistema de coordenadas
+            //  (coordenadas de documento), então a atenuação perto de
+            //  texto é calculada uma vez e nunca "descola" ao rolar —
+            //  não há recálculo por scroll.
+            // ========================================================
+
+            let docW = 0, docH = 0;      // dimensões do documento inteiro
+            let particles = [];
+            let tintedLight = null, tintedDark = null;
+            let darkZones = [];          // zonas de fundo escuro (coords de documento)
+            let frameCount = 0;          // contador de frames (para espaçar checagens)
+
+            // cursor em coordenadas de documento (só mouse real; toque não repele)
+            let mouseX = -99999, mouseY = -99999;
+            function setMouseFromEvent(e) {
+                mouseX = e.clientX + window.scrollX;
+                mouseY = e.clientY + window.scrollY;
             }
-            const TEXT_PAD = 12;      // margem extra ao redor do texto
-            const TEXT_FALLOFF = 50;  // distância (px) da transição suave
-            const TEXT_MIN_MULT = 0.16; // opacidade mínima bem em cima do texto
-            function textDampenAt(docX, docY) {
-                let minDist = Infinity;
-                for (let i = 0; i < textZones.length; i++) {
-                    const z = textZones[i];
-                    const dx = Math.max(z.left - TEXT_PAD - docX, 0, docX - (z.right + TEXT_PAD));
-                    const dy = Math.max(z.top - TEXT_PAD - docY, 0, docY - (z.bottom + TEXT_PAD));
-                    const d = Math.hypot(dx, dy);
-                    if (d < minDist) minDist = d;
-                    if (minDist <= 0) break;
+            window.addEventListener('pointermove', function(e) {
+                if (e.pointerType !== 'mouse') return;
+                setMouseFromEvent(e);
+            }, { passive: true });
+            window.addEventListener('pointerdown', function(e) {
+                if (e.pointerType !== 'mouse') return;
+                setMouseFromEvent(e);
+            }, { passive: true });
+            document.addEventListener('mouseleave', function() { mouseX = -99999; mouseY = -99999; });
+            window.addEventListener('blur', function() { mouseX = -99999; mouseY = -99999; });
+
+            const REPEL_RADIUS = 170;
+            const REPEL_STRENGTH = reduceMotion ? 0 : 1.0;
+            const FRICTION = 0.945;
+            const MAX_SPEED = 2.8;
+            const WANDER_FORCE = reduceMotion ? 0.0015 : 0.007;
+
+            // Quantidade: densidade menor = menos morangos (área é a página toda).
+            // Ajustado para ficar bem mais esparso que a versão antiga, mas sem
+            // deixar as seções escuras "vazias".
+            const DENSITY = 155000;     // 1 morango a cada ~155k px² (bem mais esparso)
+            const MIN_COUNT = 10;
+            const MAX_COUNT = 65;       // teto de segurança em páginas muito longas
+            const SIZE_MIN = 55, SIZE_MAX = 110;
+            const OPACITY_LIGHT_MIN = 0.18, OPACITY_LIGHT_MAX = 0.32; // sobre claro
+            const OPACITY_DARK_MIN = 0.30, OPACITY_DARK_MAX = 0.48;   // sobre escuro (salta mais)
+
+            // ---- atenuação perto de texto (detecção em TEMPO REAL) ----
+            // Em vez de pré-calcular retângulos de texto (que "descolam" no
+            // scroll), perguntamos ao próprio navegador, na hora de desenhar,
+            // se há um elemento de conteúdo sob aquele ponto da tela. Isso
+            // sempre reflete o estado real da página, sem recálculo.
+            const TEXT_DAMPEN = 0.12;   // opacidade quando em cima de texto/conteúdo
+            const DAMPEN_LERP = 0.14;   // suavização da transição (evita piscar)
+            // Seletor dos elementos que devem "empurrar" os morangos para trás.
+            const CONTENT_SEL = 'h1,h2,h3,h4,h5,h6,p,li,span,a,button,strong,em,img,video,svg,.reel-card';
+
+            function contentUnderPoint(screenX, screenY) {
+                // fora da viewport não há o que checar
+                if (screenX < 0 || screenY < 0 || screenX > window.innerWidth || screenY > window.innerHeight) {
+                    return false;
                 }
-                if (minDist >= TEXT_FALLOFF) return 1.0;
-                const t = minDist / TEXT_FALLOFF;
-                return TEXT_MIN_MULT + (1 - TEXT_MIN_MULT) * t;
+                const el = document.elementFromPoint(screenX, screenY);
+                if (!el) return false;
+                // o próprio canvas ou o body/section não contam como "conteúdo"
+                if (el === canvas || el === document.body || el === document.documentElement) return false;
+                if (el.closest && el.closest(CONTENT_SEL)) return true;
+                return false;
+            }
+
+
+            // ---- decidir cor por posição (sobre fundo escuro -> creme) ----
+            function isDarkAt(docY) {
+                for (let i = 0; i < darkZones.length; i++) {
+                    if (docY >= darkZones[i].top && docY <= darkZones[i].bottom) return true;
+                }
+                return false;
             }
 
             function tintIcon(img, color) {
@@ -660,171 +697,162 @@
                 return off;
             }
 
-            // ---- posição global do cursor (compartilhada por todos os enxames) ----
-            // Só reage a mouse de verdade — no toque (mobile), a repulsão fica
-            // desativada, deixando o scroll ser a única fonte de movimento reativo.
-            let mouseX = -9999, mouseY = -9999;
-            window.addEventListener('pointermove', function(e) {
-                if (e.pointerType !== 'mouse') return;
-                mouseX = e.clientX;
-                mouseY = e.clientY;
-            }, { passive: true });
-            window.addEventListener('pointerdown', function(e) {
-                if (e.pointerType !== 'mouse') return;
-                mouseX = e.clientX;
-                mouseY = e.clientY;
-            }, { passive: true });
-            document.addEventListener('mouseleave', function() { mouseX = -9999; mouseY = -9999; });
-            window.addEventListener('blur', function() { mouseX = -9999; mouseY = -9999; });
+            // ---- medir o documento e as zonas escuras (só em resize) ----
+            function computeZones() {
+                darkZones = [];
+                document.querySelectorAll('[data-morango-zone="dark"]').forEach(function(el) {
+                    const rect = el.getBoundingClientRect();
+                    darkZones.push({
+                        top: rect.top + window.scrollY,
+                        bottom: rect.bottom + window.scrollY
+                    });
+                });
+            }
 
-            const REPEL_RADIUS = 170;
-            const REPEL_STRENGTH = reduceMotion ? 0 : 1.0;
-            const SCROLL_INFLUENCE = reduceMotion ? 0 : 0.025;
-            const FRICTION = 0.945;
-            const MAX_SPEED = 2.8;
-            const WANDER_FORCE = reduceMotion ? 0.0015 : 0.007;
+            function resize() {
+                docW = Math.max(document.documentElement.scrollWidth, window.innerWidth);
+                docH = Math.max(document.documentElement.scrollHeight, window.innerHeight);
+                const DPR = Math.min(window.devicePixelRatio || 1, 2);
+                canvas.style.width = docW + 'px';
+                canvas.style.height = docH + 'px';
+                canvas.width = Math.round(docW * DPR);
+                canvas.height = Math.round(docH * DPR);
+                ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+            }
 
-            // ---- fábrica de um enxame de partículas num canvas (fixo ou local) ----
-            function createSwarm(canvasEl, opts) {
-                const ctx = canvasEl.getContext('2d');
-                let W = 0, H = 0, particles = [];
+            function makeParticle() {
+                return {
+                    x: rand(0, docW), y: rand(0, docH),
+                    size: rand(SIZE_MIN, SIZE_MAX),
+                    rot: rand(0, Math.PI * 2),
+                    rotSpeed: rand(-0.006, 0.006),
+                    vx: rand(-0.2, 0.2), vy: rand(-0.2, 0.2),
+                    wanderAngle: rand(0, Math.PI * 2),
+                    wanderSpeed: rand(0.003, 0.009),
+                    // fator 0..1 estável por partícula; a opacidade real é
+                    // interpolada na faixa da zona (clara ou escura) no desenho
+                    opacityT: Math.random(),
+                    // atenuação suavizada (1 = cheia, TEXT_DAMPEN = sobre texto)
+                    dampen: 1,
+                    // desencontra as checagens de elementFromPoint entre partículas
+                    checkPhase: (Math.random() * 12) | 0
+                };
+            }
 
-                function resize() {
-                    const rect = canvasEl.getBoundingClientRect();
-                    W = Math.max(1, rect.width);
-                    H = Math.max(1, rect.height);
-                    const DPR = Math.min(window.devicePixelRatio || 1, 2);
-                    canvasEl.width = Math.round(W * DPR);
-                    canvasEl.height = Math.round(H * DPR);
-                    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-                }
+            function makeParticleAt(yMin, yMax) {
+                const p = makeParticle();
+                p.y = rand(yMin, yMax);
+                return p;
+            }
 
-                function makeParticle() {
-                    return {
-                        x: rand(0, W), y: rand(0, H),
-                        size: rand(opts.sizeMin, opts.sizeMax),
-                        rot: rand(0, Math.PI * 2),
-                        rotSpeed: rand(-0.006, 0.006),
-                        vx: rand(-0.2, 0.2), vy: rand(-0.2, 0.2),
-                        wanderAngle: rand(0, Math.PI * 2),
-                        wanderSpeed: rand(0.003, 0.009),
-                        opacity: rand(opts.opacityMin, opts.opacityMax)
-                    };
-                }
+            function initParticles() {
+                const count = Math.max(MIN_COUNT, Math.min(MAX_COUNT, Math.round((docW * docH) / DENSITY)));
+                particles = [];
+                for (let i = 0; i < count; i++) particles.push(makeParticle());
 
-                function initParticles() {
-                    const density = reduceMotion ? 60000 : opts.density;
-                    const count = Math.max(opts.minCount, Math.round((W * H) / density));
-                    particles = [];
-                    for (let i = 0; i < count; i++) particles.push(makeParticle());
-                }
-
-                function step(scrollDelta) {
-                    if (W <= 1 || H <= 1) return;
-                    const img = opts.getImage();
-                    ctx.clearRect(0, 0, W, H);
-                    if (!img) return;
-
-                    const rect = canvasEl.getBoundingClientRect();
-                    const localMouseX = mouseX - rect.left;
-                    const localMouseY = mouseY - rect.top;
-                    const originDocX = rect.left + window.scrollX;
-                    const originDocY = rect.top + window.scrollY;
-
-                    for (let i = 0; i < particles.length; i++) {
-                        const p = particles[i];
-
-                        p.wanderAngle += p.wanderSpeed;
-                        p.vx += Math.cos(p.wanderAngle) * WANDER_FORCE;
-                        p.vy += Math.sin(p.wanderAngle) * WANDER_FORCE;
-
-                        const dx = p.x - localMouseX;
-                        const dy = p.y - localMouseY;
-                        const dist = Math.hypot(dx, dy);
-                        if (dist < REPEL_RADIUS && dist > 0.01) {
-                            const force = (1 - dist / REPEL_RADIUS) * REPEL_STRENGTH;
-                            p.vx += (dx / dist) * force;
-                            p.vy += (dy / dist) * force;
-                        }
-
-                        p.vy += scrollDelta * SCROLL_INFLUENCE;
-                        p.vx *= FRICTION;
-                        p.vy *= FRICTION;
-
-                        const speed = Math.hypot(p.vx, p.vy);
-                        if (speed > MAX_SPEED) {
-                            p.vx = (p.vx / speed) * MAX_SPEED;
-                            p.vy = (p.vy / speed) * MAX_SPEED;
-                        }
-
-                        p.x += p.vx;
-                        p.y += p.vy;
-                        p.rot += p.rotSpeed + speed * 0.012;
-
-                        const margin = p.size;
-                        if (p.x < -margin) p.x = W + margin;
-                        if (p.x > W + margin) p.x = -margin;
-                        if (p.y < -margin) p.y = H + margin;
-                        if (p.y > H + margin) p.y = -margin;
-
-                        // atenua a opacidade perto de texto, pra não atrapalhar a leitura
-                        const dampen = textDampenAt(originDocX + p.x, originDocY + p.y);
-
-                        ctx.save();
-                        ctx.globalAlpha = p.opacity * dampen;
-                        ctx.translate(p.x, p.y);
-                        ctx.rotate(p.rot);
-                        ctx.drawImage(img, -p.size / 2, -p.size / 2, p.size, p.size);
-                        ctx.restore();
+                // Reforço nas zonas escuras: garante presença de morangos creme
+                // mesmo que o sorteio geral deixe essas faixas ralas.
+                const DARK_DENSITY = 110000; // reforço leve dentro do escuro
+                for (let z = 0; z < darkZones.length; z++) {
+                    const zone = darkZones[z];
+                    const area = docW * (zone.bottom - zone.top);
+                    const extra = Math.max(3, Math.round(area / DARK_DENSITY));
+                    for (let i = 0; i < extra; i++) {
+                        particles.push(makeParticleAt(zone.top, zone.bottom));
                     }
                 }
-
-                function handleResize() { resize(); initParticles(); }
-                window.addEventListener('resize', handleResize);
-
-                return { resize: resize, initParticles: initParticles, step: step };
             }
 
-            // ---- monta os enxames: 1 global fixo (claro) + 1 por seção escura ----
-            let tintedLight = null, tintedDark = null;
-            const swarms = [];
+            // Só desenha o que está visível na viewport (performance em página longa)
+            function loop() {
+                if (docW <= 1) { requestAnimationFrame(loop); return; }
+                ctx.clearRect(0, 0, docW, docH);
 
-            const globalCanvas = document.getElementById('morango-canvas');
-            if (globalCanvas) {
-                swarms.push(createSwarm(globalCanvas, {
-                    sizeMin: 60, sizeMax: 115,
-                    opacityMin: 0.20, opacityMax: 0.34,
-                    density: 26000, minCount: 18,
-                    getImage: function() { return tintedLight; }
-                }));
+                const viewTop = window.scrollY - 150;
+                const viewBottom = window.scrollY + window.innerHeight + 150;
+
+                for (let i = 0; i < particles.length; i++) {
+                    const p = particles[i];
+
+                    // deriva orgânica
+                    p.wanderAngle += p.wanderSpeed;
+                    p.vx += Math.cos(p.wanderAngle) * WANDER_FORCE;
+                    p.vy += Math.sin(p.wanderAngle) * WANDER_FORCE;
+
+                    // repulsão do cursor (mesmo sistema de coords — direto)
+                    const dx = p.x - mouseX;
+                    const dy = p.y - mouseY;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist < REPEL_RADIUS && dist > 0.01) {
+                        const force = (1 - dist / REPEL_RADIUS) * REPEL_STRENGTH;
+                        p.vx += (dx / dist) * force;
+                        p.vy += (dy / dist) * force;
+                    }
+
+                    p.vx *= FRICTION;
+                    p.vy *= FRICTION;
+                    const speed = Math.hypot(p.vx, p.vy);
+                    if (speed > MAX_SPEED) {
+                        p.vx = (p.vx / speed) * MAX_SPEED;
+                        p.vy = (p.vy / speed) * MAX_SPEED;
+                    }
+
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    p.rot += p.rotSpeed + speed * 0.012;
+
+                    // reentra pelo lado oposto (mundo = documento inteiro)
+                    const margin = p.size;
+                    if (p.x < -margin) p.x = docW + margin;
+                    if (p.x > docW + margin) p.x = -margin;
+                    if (p.y < -margin) p.y = docH + margin;
+                    if (p.y > docH + margin) p.y = -margin;
+
+                    // fora da viewport: não desenha (mas continua atualizando devagar)
+                    if (p.y < viewTop || p.y > viewBottom) continue;
+
+                    const dark = isDarkAt(p.y);
+                    const img = dark ? tintedDark : tintedLight;
+                    if (!img) continue;
+
+                    // Atenuação em tempo real: converte a posição do morango
+                    // (coords de documento) para coords de tela e pergunta ao
+                    // navegador se há conteúdo ali. Faz a checagem espaçada por
+                    // frames (checkPhase) para não pesar, e suaviza o resultado.
+                    if ((frameCount % 12) === p.checkPhase) {
+                        const screenX = p.x - window.scrollX;
+                        const screenY = p.y - window.scrollY;
+                        const over = contentUnderPoint(screenX, screenY);
+                        p._target = over ? TEXT_DAMPEN : 1;
+                    }
+                    if (p._target === undefined) p._target = 1;
+                    p.dampen += (p._target - p.dampen) * DAMPEN_LERP;
+                    if (p.dampen <= 0.03) continue;
+
+                    const opMin = dark ? OPACITY_DARK_MIN : OPACITY_LIGHT_MIN;
+                    const opMax = dark ? OPACITY_DARK_MAX : OPACITY_LIGHT_MAX;
+                    const opacity = opMin + (opMax - opMin) * p.opacityT;
+
+                    ctx.save();
+                    ctx.globalAlpha = opacity * p.dampen;
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate(p.rot);
+                    ctx.drawImage(img, -p.size / 2, -p.size / 2, p.size, p.size);
+                    ctx.restore();
+                }
+
+                frameCount++;
+                requestAnimationFrame(loop);
             }
 
-            document.querySelectorAll('canvas[data-morango-local="dark"]').forEach(function(el) {
-                swarms.push(createSwarm(el, {
-                    sizeMin: 55, sizeMax: 100,
-                    opacityMin: 0.30, opacityMax: 0.50,
-                    density: 22000, minCount: 10,
-                    getImage: function() { return tintedDark; }
-                }));
-            });
-
-            let lastScrollY = window.scrollY;
             let started = false;
-
-            function masterLoop() {
-                const scrollY = window.scrollY;
-                const scrollDelta = scrollY - lastScrollY;
-                lastScrollY = scrollY;
-                for (let i = 0; i < swarms.length; i++) swarms[i].step(scrollDelta);
-                requestAnimationFrame(masterLoop);
-            }
-
             function startAll() {
                 if (started) return;
                 started = true;
-                swarms.forEach(function(s) { s.resize(); s.initParticles(); });
-                computeTextZones();
-                requestAnimationFrame(masterLoop);
+                resize();
+                computeZones();
+                initParticles();
+                requestAnimationFrame(loop);
             }
 
             const icon = new Image();
@@ -835,15 +863,21 @@
             };
             icon.src = ICON_SRC;
 
-            // Layout pode mudar depois do load (fontes, imagens) — redimensiona
-            function resizeAll() {
-                swarms.forEach(function(s) { s.resize(); s.initParticles(); });
-                computeTextZones();
+            // Recomputa só quando o layout muda de verdade (não a cada scroll).
+            function recompute() {
+                resize();
+                computeZones();
+                initParticles();
             }
-            window.addEventListener('load', function() { setTimeout(resizeAll, 150); });
-            setTimeout(resizeAll, 900);
-            setTimeout(resizeAll, 2200);
-            window.addEventListener('resize', function() { computeTextZones(); });
+            let resizeTimer = null;
+            window.addEventListener('resize', function() {
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(recompute, 200);
+            });
+            // O layout pode mudar depois do load (fontes, vídeos, imagens).
+            window.addEventListener('load', function() { setTimeout(recompute, 200); });
+            setTimeout(recompute, 1000);
+            setTimeout(recompute, 2500);
         })();
     </script>
     <!-- LIGHTBOX DE REELS (vídeo ampliado com som) -->
